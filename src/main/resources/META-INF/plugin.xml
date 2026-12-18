@@ -16,11 +16,13 @@
     A smart vulnerability scanner for your project dependencies.
 
     VulnSpotter integrates directly into your IDE to detect security vulnerabilities in your Gradle, Maven, npm, PyPI and Go dependencies.
-    It leverages the OSV.dev database to provide real-time alerts, in-editor highlighting and detailed remediation advice without leaving your workflow.
+    It leverages the OSV.dev database, and can optionally merge Mend.io (Mend SCA) project alerts, to provide real-time alerts, in-editor highlighting and detailed remediation advice without leaving your workflow.
 
     <h2>Main Features</h2>
     <ul>
         <li><b>Automated Scanning:</b> Detects vulnerabilities in Gradle, Maven, npm (package-lock.json), PyPI (requirements.txt) and Go (go.mod) projects automatically, and re-scans after Gradle/Maven sync.</li>
+        <li><b>Optional Mend.io Source:</b> Merges the security alerts of a configured Mend SCA project with the OSV.dev results, deduplicating advisories by id/alias and using Mend's top fix version when it is newer than the installed one. The Mend user key is stored in the IDE password safe.</li>
+        <li><b>Editable CVE Sources:</b> Choose the pages opened when searching a CVE. NVD, OSV.dev, GitHub Advisory and CVE.org are configured by default, and each source is a name plus an <code>{id}</code>/<code>{cve}</code> URL template editable in Settings.</li>
         <li><b>In-editor Highlighting:</b> Vulnerable dependencies are annotated directly in pom.xml and build.gradle with a one-click quick-fix that upgrades to the recommended fixed version.</li>
         <li><b>Real-time Alerts:</b> Get instant notifications about security risks in your dependencies.</li>
         <li><b>Detailed Reports:</b> View comprehensive vulnerability details, including summaries, CVSS severity, affected ranges and fixed versions, and export to HTML, PDF, CSV, JSON and SARIF.</li>
@@ -33,6 +35,11 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>1.0.8</h3>
+        <ul>
+            <li><b>Editable CVE sources:</b> the pages used to open or search a CVE are configurable in Settings, with NVD, OSV.dev, GitHub Advisory and CVE.org by default. Each source uses <code>{id}</code> (advisory id) or <code>{cve}</code> (first CVE alias); the list feeds the detail card, the <i>Search CVE on…</i> context menu and the HTML/PDF, Markdown, JSON and SARIF exports.</li>
+            <li><b>Optional Mend.io source:</b> merges a configured Mend SCA project's alerts with OSV.dev, deduplicating by id/alias and linking Mend-only findings to the Mend Vulnerability Database. The Mend user key is stored in the IDE password safe.</li>
+        </ul>
         <h3>1.0.7</h3>
         <ul>
             <li><b>Real Gradle dependency chains:</b> transitive findings now read the resolved source-set model of the Gradle sync, so dependency trees match the build exactly. Classpath entries no build script declares (e.g. what the intellijPlatform toolchain places there) are labeled as <b>Provided by the intellijPlatform toolchain</b> with an <code>intellijPlatform (provided)</code> root in the path views.</li>

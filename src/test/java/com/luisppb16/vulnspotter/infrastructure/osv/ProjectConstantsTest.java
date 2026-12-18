@@ -22,6 +22,7 @@ class ProjectConstantsTest {
     assertEquals("https://api.osv.dev/v1/vulns/", ProjectConstants.OSV_API_VULNS_URL);
     assertEquals("https://osv.dev/vulnerability/", ProjectConstants.OSV_WEB_VULN_URL);
     assertEquals("https://nvd.nist.gov/vuln/detail/", ProjectConstants.NVD_VULN_URL);
+    assertEquals("https://www.mend.io/vulnerability-database/", ProjectConstants.MEND_WEB_VULN_URL);
   }
 
   @Test

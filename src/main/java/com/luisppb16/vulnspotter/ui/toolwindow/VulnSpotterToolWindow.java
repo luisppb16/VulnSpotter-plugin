@@ -43,15 +43,17 @@ import com.luisppb16.vulnspotter.domain.model.Ecosystem;
 import com.luisppb16.vulnspotter.domain.model.OsvVulnerability;
 import com.luisppb16.vulnspotter.domain.model.PackageKey;
 import com.luisppb16.vulnspotter.domain.model.ParentRemediation;
+import com.luisppb16.vulnspotter.domain.model.VulnerabilitySource;
 import com.luisppb16.vulnspotter.domain.service.FixedVersionResolver;
 import com.luisppb16.vulnspotter.domain.service.SeverityAnalyzer;
-import com.luisppb16.vulnspotter.infrastructure.osv.ProjectConstants;
 import com.luisppb16.vulnspotter.infrastructure.parser.IgnoreFileStore;
 import com.luisppb16.vulnspotter.infrastructure.report.DependencyTreeRenderer;
 import com.luisppb16.vulnspotter.infrastructure.report.RemediationComposer;
 import com.luisppb16.vulnspotter.infrastructure.report.ReportExportService;
 import com.luisppb16.vulnspotter.infrastructure.report.VulnerabilityCardComposer;
+import com.luisppb16.vulnspotter.infrastructure.report.VulnerabilityLinkResolver;
 import com.luisppb16.vulnspotter.infrastructure.report.VulnerabilityReportBuilder;
+import com.luisppb16.vulnspotter.settings.VulnSpotterSettings;
 import com.luisppb16.vulnspotter.ui.notification.VulnSpotterNotifications;
 import com.luisppb16.vulnspotter.util.HtmlEscaper;
 import java.awt.*;
@@ -383,6 +385,7 @@ public final class VulnSpotterToolWindow implements Disposable {
         + ".branch-line { margin-top: 4px; font-size: 13px; }"
         + ".branch-line.installed { color: #2e7d32; font-weight: 600; }"
         + ".installed-tag { color: #2e7d32; font-size: 11px; }"
+        + ".sources-section { font-size: 12px; margin-top: 8px; }"
         + ".provenance-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 600; background: "
         + (isDark ? "#3a3060" : "#ede7f6")
         + "; color: "
@@ -416,6 +419,11 @@ public final class VulnSpotterToolWindow implements Disposable {
       case SeverityAnalyzer.UNKNOWN -> AllIcons.General.QuestionDialog;
       default -> IconUtil.colorize(AllIcons.General.InspectionsOK, COLOR_LOW);
     };
+  }
+
+  private static List<VulnerabilitySource> configuredSources() {
+    List<VulnerabilitySource> sources = VulnSpotterSettings.getInstance().getVulnerabilitySources();
+    return sources == null ? VulnerabilitySource.defaults() : List.copyOf(sources);
   }
 
   @Override
@@ -467,13 +475,19 @@ public final class VulnSpotterToolWindow implements Disposable {
   private JPopupMenu createTablePopupMenu() {
     JPopupMenu menu = new JPopupMenu();
 
-    JMenuItem openOsv = new JMenuItem("Open in OSV.dev", AllIcons.Ide.External_link_arrow);
-    openOsv.addActionListener(e ->
-        withSelectedResult(result ->
-            result.vulnerabilities().stream()
-                .findFirst()
-                .ifPresent(v -> BrowserUtil.browse(ProjectConstants.OSV_WEB_VULN_URL + v.id()))));
-    menu.add(openOsv);
+    JMenuItem openVulnerability =
+        new JMenuItem("Open vulnerability details", AllIcons.Ide.External_link_arrow);
+    openVulnerability.addActionListener(e ->
+        withSelectedResult(result -> {
+          List<VulnerabilitySource> sources = configuredSources();
+          result.vulnerabilities().stream()
+              .findFirst()
+              .map(vuln -> VulnerabilityLinkResolver.webUrl(vuln, sources))
+              .ifPresent(BrowserUtil::browse);
+        }));
+    menu.add(openVulnerability);
+
+    menu.add(createSearchSourcesSubmenu());
 
     // Submenu to open every vulnerability advisory of the selected dependency at once.
     menu.add(createOpenAllSubmenu());
@@ -746,6 +760,48 @@ public final class VulnSpotterToolWindow implements Disposable {
         "The vulnerability scan could not be completed: " + message);
   }
 
+  private JMenu createSearchSourcesSubmenu() {
+    JMenu searchSources = new JMenu("Search CVE on…");
+    searchSources.setIcon(AllIcons.Ide.External_link_arrow);
+    searchSources.addMenuListener(
+        new MenuListener() {
+          @Override
+          public void menuSelected(MenuEvent e) {
+            searchSources.removeAll();
+            selectedResult()
+                .filter(result -> !result.vulnerabilities().isEmpty())
+                .ifPresentOrElse(
+                    result -> {
+                      List<VulnerabilitySource> sources = configuredSources();
+                      for (OsvVulnerability vuln : result.vulnerabilities()) {
+                        JMenu vulnerabilityMenu =
+                            new JMenu(vuln.id() == null ? "Unknown" : vuln.id());
+                        List<VulnerabilityLinkResolver.SourceLink> links =
+                            VulnerabilityLinkResolver.links(vuln, sources);
+                        if (links.isEmpty()) {
+                          vulnerabilityMenu.add(new JMenuItem("No sources available"));
+                        } else {
+                          for (VulnerabilityLinkResolver.SourceLink link : links) {
+                            JMenuItem item = new JMenuItem(link.name());
+                            item.addActionListener(ev -> BrowserUtil.browse(link.url()));
+                            vulnerabilityMenu.add(item);
+                          }
+                        }
+                        searchSources.add(vulnerabilityMenu);
+                      }
+                    },
+                    () -> searchSources.add(new JMenuItem("No vulnerabilities")));
+          }
+
+          @Override
+          public void menuDeselected(MenuEvent e) {}
+
+          @Override
+          public void menuCanceled(MenuEvent e) {}
+        });
+    return searchSources;
+  }
+
   /** Submenu that opens every vulnerability advisory of the selected dependency at once. */
   private JMenu createOpenAllSubmenu() {
     JMenu openAll = new JMenu("Open all vulnerabilities");
@@ -759,10 +815,15 @@ public final class VulnSpotterToolWindow implements Disposable {
                 .filter(result -> !result.vulnerabilities().isEmpty())
                 .ifPresentOrElse(
                     result -> {
+                      List<VulnerabilitySource> sources = configuredSources();
                       for (OsvVulnerability vuln : result.vulnerabilities()) {
                         JMenuItem item = new JMenuItem(vuln.id());
-                        item.addActionListener(ev ->
-                            BrowserUtil.browse(ProjectConstants.OSV_WEB_VULN_URL + vuln.id()));
+                        item.addActionListener(ev -> {
+                          String url = VulnerabilityLinkResolver.webUrl(vuln, sources);
+                          if (url != null) {
+                            BrowserUtil.browse(url);
+                          }
+                        });
                         openAll.add(item);
                       }
                     },
@@ -815,6 +876,7 @@ public final class VulnSpotterToolWindow implements Disposable {
 
     // Snapshot on the EDT so a concurrent re-scan can't mutate the list mid-export
     List<VulnerabilityScannerService.ScanResult> snapshot = List.copyOf(scanResults);
+    List<VulnerabilitySource> sources = configuredSources();
 
     exportButton.setEnabled(false);
     statusLabel.setText("Exporting...");
@@ -831,24 +893,27 @@ public final class VulnSpotterToolWindow implements Disposable {
                           project.getName(),
                           snapshot,
                           remediationService,
-                          DependencyTreeRenderer.Glyphs.ASCII),
+                          DependencyTreeRenderer.Glyphs.ASCII,
+                          sources),
                       outputPath);
               case "csv" -> ReportExportService.exportCsv(snapshot, remediationService, outputPath);
               case "sarif" ->
-                  ReportExportService.exportSarif(snapshot, remediationService, outputPath);
+                  ReportExportService.exportSarif(
+                      snapshot, remediationService, sources, outputPath);
               case "json" ->
                   ReportExportService.exportJsonReport(
-                      project.getName(), snapshot, remediationService, outputPath);
+                      project.getName(), snapshot, remediationService, sources, outputPath);
               case "markdown" ->
                   ReportExportService.exportMarkdown(
-                      project.getName(), snapshot, remediationService, outputPath);
+                      project.getName(), snapshot, remediationService, sources, outputPath);
               default ->
                   ReportExportService.exportHtml(
                       VulnerabilityReportBuilder.buildProjectReport(
                           project.getName(),
                           snapshot,
                           remediationService,
-                          DependencyTreeRenderer.Glyphs.BOX),
+                          DependencyTreeRenderer.Glyphs.BOX,
+                          sources),
                       outputPath);
             }
 
@@ -1012,6 +1077,7 @@ public final class VulnSpotterToolWindow implements Disposable {
         .append(result.vulnerabilities().size())
         .append(result.vulnerabilities().size() == 1 ? " Vulnerability" : " Vulnerabilities")
         .append(DIV_CLOSE);
+    List<VulnerabilitySource> sources = configuredSources();
     result
         .vulnerabilities()
         .forEach(vuln -> {
@@ -1022,7 +1088,8 @@ public final class VulnSpotterToolWindow implements Disposable {
                   result.pkg().name(),
                   result.pkg().version(),
                   DependencyProvenance.of(result.pkg().dependencyChains()),
-                  true));
+                  true,
+                  sources));
           sb.append(DIV_CLOSE);
         });
   }

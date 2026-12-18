@@ -21,6 +21,7 @@ import com.luisppb16.vulnspotter.application.service.VulnerabilityScannerService
 import com.luisppb16.vulnspotter.domain.model.OsvPackage;
 import com.luisppb16.vulnspotter.domain.model.OsvVulnerability;
 import com.luisppb16.vulnspotter.domain.model.ParentRemediation;
+import com.luisppb16.vulnspotter.domain.model.VulnerabilitySource;
 import com.luisppb16.vulnspotter.testsupport.VulnFixtures;
 import com.luisppb16.vulnspotter.util.Json;
 import java.nio.file.Files;
@@ -412,6 +413,42 @@ class ReportExportServiceTest {
         .contains("Recommended fix: **2.9.10**")
         .contains("[GHSA-test-1234](https://osv.dev/vulnerability/GHSA-test-1234)")
         .contains("CRITICAL");
+  }
+
+  @Test
+  void exportsConfiguredSourcesInJsonSarifAndMarkdown() throws Exception {
+    // Given: one custom source configured by the user.
+    List<VulnerabilitySource> sources =
+        List.of(new VulnerabilitySource("custom", "Custom", "https://example.com/vuln/{id}"));
+    Path jsonPath = tempDir.resolve("sources.json");
+    Path sarifPath = tempDir.resolve("sources.sarif");
+    Path mdPath = tempDir.resolve("sources.md");
+
+    // When
+    ReportExportService.exportJsonReport("demo-project", sampleResults(), null, sources, jsonPath);
+    ReportExportService.exportSarif(sampleResults(), null, sources, sarifPath);
+    ReportExportService.exportMarkdown("demo-project", sampleResults(), null, sources, mdPath);
+
+    // Then
+    JsonNode vuln =
+        MAPPER.readTree(jsonPath.toFile()).get("results").get(0).get("vulnerabilities").get(0);
+    assertThat(vuln.get("sources").get(0).get("name").asText()).isEqualTo("Custom");
+    assertThat(vuln.get("sources").get(0).get("url").asText())
+        .isEqualTo("https://example.com/vuln/GHSA-test-1234");
+
+    JsonNode properties =
+        MAPPER
+            .readTree(sarifPath.toFile())
+            .get("runs")
+            .get(0)
+            .get("results")
+            .get(0)
+            .get("properties");
+    assertThat(properties.get("sources").get(0).get("url").asText())
+        .isEqualTo("https://example.com/vuln/GHSA-test-1234");
+
+    assertThat(Files.readString(mdPath))
+        .contains("[Custom](<https://example.com/vuln/GHSA-test-1234>)");
   }
 
   @Test

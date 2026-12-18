@@ -13,7 +13,7 @@ plugins {
 }
 
 group = 'com.luisppb16'
-version = '1.0.7'
+version = '1.0.8'
 
 repositories {
     mavenCentral()
@@ -25,10 +25,8 @@ repositories {
 dependencies {
     // JSON - Jackson
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.23.0'
-
     // CVSS base-score calculation from OSV severity vectors (v2/v3/v3.1/v4)
     implementation 'us.springett:cvss-calculator:1.5.1'
-
     // Report export (HTML -> PDF)
     implementation 'com.openhtmltopdf:openhtmltopdf-pdfbox:1.0.10'
 

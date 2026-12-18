@@ -16,9 +16,9 @@ import com.luisppb16.vulnspotter.domain.model.DependencyProvenance;
 import com.luisppb16.vulnspotter.domain.model.Ecosystem;
 import com.luisppb16.vulnspotter.domain.model.OsvVulnerability;
 import com.luisppb16.vulnspotter.domain.model.ParentRemediation;
+import com.luisppb16.vulnspotter.domain.model.VulnerabilitySource;
 import com.luisppb16.vulnspotter.domain.service.FixedVersionResolver;
 import com.luisppb16.vulnspotter.domain.service.SeverityAnalyzer;
-import com.luisppb16.vulnspotter.infrastructure.osv.ProjectConstants;
 import com.luisppb16.vulnspotter.util.Json;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import java.io.IOException;
@@ -72,6 +72,16 @@ public final class ReportExportService {
     exportJsonReport(projectName, scanResults, null, outputPath);
   }
 
+  public static void exportJsonReport(
+      String projectName,
+      List<VulnerabilityScannerService.ScanResult> scanResults,
+      @Nullable TransitiveRemediationService resolver,
+      Path outputPath)
+      throws IOException {
+    exportJsonReport(
+        projectName, scanResults, resolver, VulnerabilitySource.defaults(), outputPath);
+  }
+
   /**
    * Exports a structured JSON report: tool metadata, generation timestamp, roll-up summary and one
    * entry per scanned dependency with its full vulnerability breakdown (severity, CVSS, affected
@@ -82,6 +92,7 @@ public final class ReportExportService {
       String projectName,
       List<VulnerabilityScannerService.ScanResult> scanResults,
       @Nullable TransitiveRemediationService resolver,
+      List<VulnerabilitySource> sources,
       Path outputPath)
       throws IOException {
     List<VulnerabilityScannerService.ScanResult> results =
@@ -172,6 +183,7 @@ public final class ReportExportService {
               .filter(u -> u != null && !u.isBlank())
               .forEach(refs::add);
         }
+        appendSources(v, vuln, sources);
       }
     }
     writeJson(root, outputPath);
@@ -295,6 +307,14 @@ public final class ReportExportService {
     exportSarif(scanResults, null, outputPath);
   }
 
+  public static void exportSarif(
+      List<VulnerabilityScannerService.ScanResult> scanResults,
+      @Nullable TransitiveRemediationService resolver,
+      Path outputPath)
+      throws IOException {
+    exportSarif(scanResults, resolver, VulnerabilitySource.defaults(), outputPath);
+  }
+
   /**
    * SARIF export; {@code resolver} (nullable, called off the EDT) adds the {@code
    * parentRemediations} properties of each transitive finding.
@@ -302,6 +322,7 @@ public final class ReportExportService {
   public static void exportSarif(
       List<VulnerabilityScannerService.ScanResult> scanResults,
       @Nullable TransitiveRemediationService resolver,
+      List<VulnerabilitySource> sources,
       Path outputPath)
       throws IOException {
     ObjectNode sarif = MAPPER.createObjectNode();
@@ -343,7 +364,10 @@ public final class ReportExportService {
           if (vuln.summary() != null && !vuln.summary().isBlank()) {
             rule.putObject("shortDescription").put("text", vuln.summary());
           }
-          rule.put("helpUri", ProjectConstants.OSV_WEB_VULN_URL + ruleId);
+          String helpUri = VulnerabilityLinkResolver.webUrl(vuln, sources);
+          if (helpUri != null) {
+            rule.put("helpUri", helpUri);
+          }
         }
 
         ObjectNode result = results.addObject();
@@ -408,6 +432,7 @@ public final class ReportExportService {
           ArrayNode aliases = properties.putArray("aliases");
           vuln.aliases().forEach(aliases::add);
         }
+        appendSources(properties, vuln, sources);
       }
     }
 
@@ -421,6 +446,15 @@ public final class ReportExportService {
     exportMarkdown(projectName, scanResults, null, outputPath);
   }
 
+  public static void exportMarkdown(
+      String projectName,
+      List<VulnerabilityScannerService.ScanResult> scanResults,
+      @Nullable TransitiveRemediationService resolver,
+      Path outputPath)
+      throws IOException {
+    exportMarkdown(projectName, scanResults, resolver, VulnerabilitySource.defaults(), outputPath);
+  }
+
   /**
    * Plain Markdown report; {@code resolver} (nullable, called off the EDT) adds a {@code Transitive
    * fix} line to each transitive package whose fixing parent is deducible.
@@ -429,6 +463,7 @@ public final class ReportExportService {
       String projectName,
       List<VulnerabilityScannerService.ScanResult> scanResults,
       @Nullable TransitiveRemediationService resolver,
+      List<VulnerabilitySource> sources,
       Path outputPath)
       throws IOException {
     List<VulnerabilityScannerService.ScanResult> results =
@@ -503,13 +538,14 @@ public final class ReportExportService {
       for (OsvVulnerability vuln : sr.vulnerabilities()) {
         String severity = SeverityAnalyzer.getSeverity(vuln);
         Double score = SeverityAnalyzer.getBaseScore(vuln);
-        md.append("- **[")
-            .append(vuln.id())
-            .append("](")
-            .append(ProjectConstants.OSV_WEB_VULN_URL)
-            .append(vuln.id())
-            .append(")** — ")
-            .append(severity);
+        md.append("- **");
+        String webUrl = VulnerabilityLinkResolver.webUrl(vuln, sources);
+        if (webUrl != null) {
+          md.append("[").append(vuln.id()).append("](").append(webUrl).append(")");
+        } else {
+          md.append(vuln.id());
+        }
+        md.append("** — ").append(severity);
         if (score != null) {
           md.append(" (CVSS ").append(SeverityAnalyzer.formatScore(score)).append(")");
         }
@@ -529,10 +565,50 @@ public final class ReportExportService {
           md.append(" — ").append(vuln.summary());
         }
         md.append('\n');
+        appendMarkdownSources(md, vuln, sources);
       }
       md.append('\n');
     }
     Files.writeString(outputPath, md.toString(), StandardCharsets.UTF_8);
+  }
+
+  private static void appendSources(
+      ObjectNode node, OsvVulnerability vuln, List<VulnerabilitySource> sources) {
+    List<VulnerabilityLinkResolver.SourceLink> links =
+        VulnerabilityLinkResolver.links(vuln, sources);
+    if (links.isEmpty()) {
+      return;
+    }
+    ArrayNode items = node.putArray("sources");
+    for (VulnerabilityLinkResolver.SourceLink link : links) {
+      items.addObject().put("name", link.name()).put("url", link.url());
+    }
+  }
+
+  private static void appendMarkdownSources(
+      StringBuilder md, OsvVulnerability vuln, List<VulnerabilitySource> sources) {
+    List<VulnerabilityLinkResolver.SourceLink> links =
+        VulnerabilityLinkResolver.links(vuln, sources);
+    if (links.isEmpty()) {
+      return;
+    }
+    md.append("  - Sources: ");
+    for (int i = 0; i < links.size(); i++) {
+      if (i > 0) {
+        md.append(", ");
+      }
+      VulnerabilityLinkResolver.SourceLink link = links.get(i);
+      md.append("[")
+          .append(markdownText(link.name()))
+          .append("](<")
+          .append(link.url())
+          .append(">)");
+    }
+    md.append('\n');
+  }
+
+  private static String markdownText(String value) {
+    return value == null ? "" : value.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]");
   }
 
   private static String sarifLevel(String severity) {

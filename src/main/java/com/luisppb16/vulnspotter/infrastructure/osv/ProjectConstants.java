@@ -25,6 +25,8 @@ public final class ProjectConstants {
   /** Base URL of the NVD detail page of a CVE id (append the id). */
   public static final String NVD_VULN_URL = "https://nvd.nist.gov/vuln/detail/";
 
+  public static final String MEND_WEB_VULN_URL = "https://www.mend.io/vulnerability-database/";
+
   /** Private constructor to prevent instantiation. */
   private ProjectConstants() {
     throw new UnsupportedOperationException("This is a utility class and cannot be instantiated");
