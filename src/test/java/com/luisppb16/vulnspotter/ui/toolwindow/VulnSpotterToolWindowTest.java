@@ -124,6 +124,52 @@ class VulnSpotterToolWindowTest {
   }
 
   @Test
+  void testInitializationWithoutDetailsPanelFactory() {
+    // Given: the optional JCEF service is not registered.
+    when(application.getService(DetailsPanelFactory.class)).thenReturn(null);
+
+    // When
+    VulnSpotterToolWindow fallback = new VulnSpotterToolWindow(project);
+
+    // Then
+    assertNotNull(fallback.getContent());
+  }
+
+  @Test
+  void cancel_doesNotMutateSharedServiceFuture() {
+    // Given: a scan in flight on the service.
+    CompletableFuture<List<VulnerabilityScannerService.ScanResult>> shared =
+        new CompletableFuture<>();
+    when(scannerService.scanDependencies(true)).thenReturn(shared);
+    vulnSpotterToolWindow.runScan();
+    JButton cancelButton = findCancelButton(vulnSpotterToolWindow.getContent());
+    assertNotNull(cancelButton);
+
+    // When
+    cancelButton.doClick();
+
+    // Then: the UI cancels the service scan without completing the shared future itself.
+    verify(scannerService).cancelCurrentScan();
+    assertThat(shared.isCancelled()).isFalse();
+    JButton scanButton = findScanButton(vulnSpotterToolWindow.getContent());
+    assertNotNull(scanButton);
+    assertTrue(scanButton.isEnabled());
+  }
+
+  private JButton findCancelButton(JComponent component) {
+    for (Component c : component.getComponents()) {
+      if (c instanceof JButton b && "Cancel".equals(b.getText())) {
+        return b;
+      }
+      if (c instanceof JComponent jc) {
+        JButton btn = findCancelButton(jc);
+        if (btn != null) return btn;
+      }
+    }
+    return null;
+  }
+
+  @Test
   void testRunScan() {
     // Arrange
     OsvPackage pkg = new OsvPackage("test:pkg", "Maven", "1.0.0");

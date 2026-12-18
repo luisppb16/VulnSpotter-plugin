@@ -168,7 +168,7 @@ public final class VulnSpotterToolWindow implements Disposable {
 
     DetailsPanelFactory factory =
         ApplicationManager.getApplication().getService(DetailsPanelFactory.class);
-    DetailsPanel panel = factory.create();
+    DetailsPanel panel = factory != null ? factory.create() : null;
     this.detailsPanel = panel != null ? panel : new SwingDetailsPanel();
     Disposer.register(this, detailsPanel);
 
@@ -435,7 +435,15 @@ public final class VulnSpotterToolWindow implements Disposable {
   private void cancelScan() {
     CompletableFuture<List<VulnerabilityScannerService.ScanResult>> scan = activeScan;
     if (scan != null) {
+      cancelServiceScan();
       scan.cancel(true);
+    }
+  }
+
+  private void cancelServiceScan() {
+    VulnerabilityScannerService service = VulnerabilityScannerService.getInstance(project);
+    if (service != null) {
+      service.cancelCurrentScan();
     }
   }
 
@@ -629,6 +637,7 @@ public final class VulnSpotterToolWindow implements Disposable {
     CompletableFuture<List<VulnerabilityScannerService.ScanResult>> future =
         VulnerabilityScannerService.getInstance(project)
             .scanDependencies(true)
+            .copy()
             .orTimeout(SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     activeScan = future;
     ScanUiPhase.SCANNING.apply(this, "Scanning...", false);
@@ -746,6 +755,7 @@ public final class VulnSpotterToolWindow implements Disposable {
     }
     String message;
     if (cause instanceof TimeoutException) {
+      cancelServiceScan();
       message =
           "The scan timed out after "
               + SCAN_TIMEOUT_SECONDS

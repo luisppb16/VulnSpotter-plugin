@@ -36,6 +36,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 
 /**
@@ -83,11 +86,20 @@ public class OsvClient {
   private final ConcurrentHashMap<String, OsvVulnerability> vulnCache = new ConcurrentHashMap<>();
 
   public OsvClient() {
-    this(Executors.newFixedThreadPool(16));
+    this(Executors.newFixedThreadPool(16, daemonThreadFactory("VulnSpotter-OSV")));
   }
 
   public OsvClient(ExecutorService executorService) {
     this.executorService = executorService;
+  }
+
+  private static ThreadFactory daemonThreadFactory(String prefix) {
+    AtomicInteger nextId = new AtomicInteger();
+    return runnable -> {
+      Thread thread = new Thread(runnable, prefix + "-" + nextId.incrementAndGet());
+      thread.setDaemon(true);
+      return thread;
+    };
   }
 
   private static OsvResponse mergeVulns(OsvResponse accumulated, OsvResponse page) {
@@ -225,7 +237,8 @@ public class OsvClient {
   public CompletableFuture<OsvBatchResponse> checkDependencies(List<OsvPackage> packages) {
     Objects.requireNonNull(packages, "Packages list cannot be null");
     try {
-      return CompletableFuture.supplyAsync(() -> doCheckDependencies(packages), executorService);
+      return CompletableFuture.supplyAsync(() -> doCheckDependencies(packages), executorService)
+          .thenCompose(Function.identity());
     } catch (java.util.concurrent.RejectedExecutionException e) {
       // The owning project service was disposed mid-scan. Fail as canceled: an empty answer
       // would read as "every package is safe", which the scanner must never imply.
@@ -234,7 +247,7 @@ public class OsvClient {
     }
   }
 
-  private OsvBatchResponse doCheckDependencies(List<OsvPackage> packages) {
+  private CompletableFuture<OsvBatchResponse> doCheckDependencies(List<OsvPackage> packages) {
     boolean useCache = vulnerabilityCacheEnabled();
     Instant exp = cacheExpiration();
     List<OsvResponse> finalResults = new ArrayList<>(Collections.nCopies(packages.size(), null));
@@ -253,16 +266,28 @@ public class OsvClient {
     }
 
     if (queriesToFetch.isEmpty()) {
-      return new OsvBatchResponse(finalResults);
+      return CompletableFuture.completedFuture(new OsvBatchResponse(finalResults));
     }
 
     // 1. Batch lookup (minimal records: id + modified), chunked to the OSV batch limit.
     List<OsvResponse> minimalResults = fetchMinimalRecords(queriesToFetch);
 
     // 2. Hydrate every distinct vulnerability id into a full record (revalidated by "modified").
-    Map<String, OsvVulnerability> hydrated = hydrate(collectIdStamps(minimalResults));
+    return hydrate(collectIdStamps(minimalResults))
+        .thenApply(hydrated ->
+            buildResponse(
+                packages, fetchIndices, minimalResults, hydrated, finalResults, useCache, exp));
+  }
 
-    // 3. Rebuild per-package responses with the full records and refresh the cache.
+  // 3. Rebuild per-package responses with the full records and refresh the cache.
+  private OsvBatchResponse buildResponse(
+      List<OsvPackage> packages,
+      List<Integer> fetchIndices,
+      List<OsvResponse> minimalResults,
+      Map<String, OsvVulnerability> hydrated,
+      List<OsvResponse> finalResults,
+      boolean useCache,
+      Instant exp) {
     for (int j = 0; j < fetchIndices.size(); j++) {
       int originalIndex = fetchIndices.get(j);
       OsvResponse minimal = j < minimalResults.size() ? minimalResults.get(j) : null;
@@ -356,7 +381,7 @@ public class OsvClient {
    * a stamp are fetched fresh. Individual failures degrade to the minimal record instead of failing
    * the whole scan.
    */
-  private Map<String, OsvVulnerability> hydrate(IdsToHydrate ids) {
+  private CompletableFuture<Map<String, OsvVulnerability>> hydrate(IdsToHydrate ids) {
     Map<String, OsvVulnerability> hydrated = new ConcurrentHashMap<>();
     List<CompletableFuture<Void>> tasks = new ArrayList<>();
 
@@ -373,12 +398,15 @@ public class OsvClient {
       tasks.add(fetchAndCache(id, hydrated));
     }
 
-    CompletableFuture.allOf(tasks.toArray(new CompletableFuture<?>[0])).join();
-    if (vulnCache.size() > MAX_VULN_CACHE_ENTRIES) {
-      // Long-session safety valve; a dropped id is refetched by a later batch that reports it.
-      vulnCache.keySet().removeIf(id -> !hydrated.containsKey(id));
-    }
-    return hydrated;
+    return CompletableFuture.allOf(tasks.toArray(new CompletableFuture<?>[0]))
+        .thenApply(ignored -> {
+          if (vulnCache.size() > MAX_VULN_CACHE_ENTRIES) {
+            // Long-session safety valve; a dropped id is refetched by a later batch that
+            // reports it.
+            vulnCache.keySet().removeIf(id -> !hydrated.containsKey(id));
+          }
+          return hydrated;
+        });
   }
 
   private CompletableFuture<Void> fetchAndCache(String id, Map<String, OsvVulnerability> hydrated) {

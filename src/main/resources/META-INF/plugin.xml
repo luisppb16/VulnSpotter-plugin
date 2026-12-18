@@ -39,6 +39,7 @@
         <ul>
             <li><b>Editable CVE sources:</b> the pages used to open or search a CVE are configurable in Settings, with NVD, OSV.dev, GitHub Advisory and CVE.org by default. Each source uses <code>{id}</code> (advisory id) or <code>{cve}</code> (first CVE alias); the list feeds the detail card, the <i>Search CVE on…</i> context menu and the HTML/PDF, Markdown, JSON and SARIF exports.</li>
             <li><b>Optional Mend.io source:</b> merges a configured Mend SCA project's alerts with OSV.dev, deduplicating by id/alias and linking Mend-only findings to the Mend Vulnerability Database. The Mend user key is stored in the IDE password safe.</li>
+            <li><b>Fixes:</b> disabling vulnerability caching no longer writes Maven Central POMs to disk; cancelling or timing out a scan no longer publishes late results or affects automatic scans; the tool window opens with the built-in Swing details panel when JCEF is unavailable; Mend caches are isolated per configured account.</li>
         </ul>
         <h3>1.0.7</h3>
         <ul>

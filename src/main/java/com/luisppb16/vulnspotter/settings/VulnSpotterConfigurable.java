@@ -93,8 +93,10 @@ public class VulnSpotterConfigurable implements Configurable {
             "Disable vulnerability caching (every scan queries OSV.dev and Mend.io directly)");
     JBLabel disableCacheHint =
         new JBLabel(
-            "When enabled, every scan goes to OSV.dev (and Mend.io when configured) directly and"
-                + " no results or dependency metadata are stored.");
+            "When enabled, every scan queries OSV.dev (and Mend.io when configured) directly and"
+                + " nothing is stored on disk. Advisory details already downloaded stay in memory"
+                + " for the session and are revalidated against OSV's modified stamp on each"
+                + " scan.");
     disableCacheHint.setForeground(JBUI.CurrentTheme.ContextHelp.FOREGROUND);
     disableCacheCheckBox.addItemListener(
         e -> cacheSpinner.setEnabled(!disableCacheCheckBox.isSelected()));

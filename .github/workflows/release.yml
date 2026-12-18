@@ -43,6 +43,9 @@ jobs:
       - name: Run tests and generate JaCoCo report
         run: ./gradlew clean test jacocoTestReport --no-daemon
 
+      - name: Run PMD
+        run: ./gradlew pmdMain pmdTest --no-daemon
+
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         with:

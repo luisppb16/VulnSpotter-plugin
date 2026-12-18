@@ -26,6 +26,7 @@ class ProjectConstantsTest {
   }
 
   @Test
+  @SuppressWarnings("PMD.AvoidAccessibilityAlteration")
   void testPrivateConstructor() throws NoSuchMethodException {
     Constructor<ProjectConstants> constructor = ProjectConstants.class.getDeclaredConstructor();
     assertTrue(Modifier.isPrivate(constructor.getModifiers()));

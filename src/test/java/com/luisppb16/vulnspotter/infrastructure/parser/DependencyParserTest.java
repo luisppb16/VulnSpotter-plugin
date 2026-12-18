@@ -40,6 +40,9 @@ import com.intellij.openapi.roots.libraries.LibraryTablesRegistrar;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.luisppb16.vulnspotter.domain.model.DependencyProvenance;
 import com.luisppb16.vulnspotter.domain.model.OsvPackage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -63,6 +66,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
@@ -1198,6 +1202,38 @@ class DependencyParserTest {
     /** Stubs the ExternalProject cache the parser goes through for the source-set chains. */
     private void stubExternalProject(ExternalProject rootProject) {
       when(externalProjectDataCache.getRootExternalProject(anyString())).thenReturn(rootProject);
+    }
+  }
+
+  @Nested
+  @DisplayName("Manifest Parsing")
+  class ManifestParsing {
+
+    @TempDir Path tempDir;
+
+    @Test
+    @DisplayName("should_not_follow_requirements_includes_outside_the_project")
+    void shouldNotFollowRequirementsIncludesOutsideProject() throws IOException {
+      // Given: a requirements.txt including files above and outside the project root.
+      Path projectRoot = Files.createDirectory(tempDir.resolve("project"));
+      Path outside = tempDir.resolve("outside.txt");
+      Files.writeString(outside, "requests==2.31.0\n");
+      Files.writeString(
+          projectRoot.resolve("requirements.txt"),
+          "flask==2.0.0\n-r ../outside.txt\n-r " + outside.toAbsolutePath() + "\n");
+      when(project.getBasePath()).thenReturn(projectRoot.toString());
+      when(mavenProjectsManager.hasProjects()).thenReturn(false);
+      when(projectDataManager.getExternalProjectsData(any(), any(ProjectSystemId.class)))
+          .thenReturn(Collections.emptyList());
+      when(moduleManager.getModules()).thenReturn(new Module[0]);
+      when(libraryTablesRegistrar.getLibraryTable(project)).thenReturn(libraryTable);
+      when(libraryTable.getLibraries()).thenReturn(new Library[0]);
+
+      // When
+      List<OsvPackage> results = DependencyParser.parseDependencies(project).packages();
+
+      // Then: only the project's own requirement is scanned.
+      assertThat(results).extracting(OsvPackage::name).containsExactly("flask");
     }
   }
 

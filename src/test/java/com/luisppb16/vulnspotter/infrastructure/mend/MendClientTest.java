@@ -421,6 +421,43 @@ class MendClientTest {
   }
 
   @Test
+  @DisplayName("should_relogin_when_the_configured_email_changes")
+  void shouldReloginWhenEmailChanges() throws IOException {
+    // Given: scanning with caching disabled so every scan re-fetches alerts.
+    URLConnection connection = mock(URLConnection.class);
+    stubLogin(request(connection, LOGIN_JSON));
+    stubAlerts(request(connection, ALERTS_JSON));
+    when(settings.isDisableVulnerabilityCache()).thenReturn(true);
+
+    // When: the account changes between scans.
+    client.checkDependencies(List.of(pkg)).join();
+    when(settings.getMendEmail()).thenReturn("other@example.com");
+    client.checkDependencies(List.of(pkg)).join();
+
+    // Then: a new login is issued instead of reusing the previous account's JWT.
+    httpRequests.verify(() -> HttpRequests.post(anyString(), anyString()), times(2));
+    httpRequests.verify(() -> HttpRequests.request(anyString()), times(2));
+  }
+
+  @Test
+  @DisplayName("should_not_share_alerts_cache_between_accounts")
+  void shouldNotShareAlertsCacheBetweenAccounts() throws IOException {
+    // Given: cached alerts for the first account.
+    URLConnection connection = mock(URLConnection.class);
+    stubLogin(request(connection, LOGIN_JSON));
+    stubAlerts(request(connection, ALERTS_JSON));
+
+    // When: another account scans the same project token.
+    client.checkDependencies(List.of(pkg)).join();
+    when(settings.getMendEmail()).thenReturn("other@example.com");
+    client.checkDependencies(List.of(pkg)).join();
+
+    // Then: the second account gets its own fetch and login.
+    httpRequests.verify(() -> HttpRequests.post(anyString(), anyString()), times(2));
+    httpRequests.verify(() -> HttpRequests.request(anyString()), times(2));
+  }
+
+  @Test
   @DisplayName("should_invalidate_alerts_cache")
   void shouldInvalidateAlertsCache() throws IOException {
     // Given

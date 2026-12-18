@@ -167,9 +167,15 @@ public class MavenCentralClient {
       return null;
     }
     try {
-      return MavenPomParser.parsePom(Files.readString(cached));
+      Optional<MavenPom> parsed = MavenPomParser.parsePom(Files.readString(cached));
+      if (parsed.isEmpty()) {
+        LOG.info("Ignoring unparseable Maven Central cache entry for " + key);
+        return null;
+      }
+      return parsed;
     } catch (IOException e) {
-      return Optional.empty();
+      LOG.info("Maven Central cache read failed for " + key, e);
+      return null;
     }
   }
 
@@ -367,7 +373,7 @@ public class MavenCentralClient {
         return disk;
       }
     }
-    Optional<MavenPom> fetched = fetchPom(group, artifact, version, key, state);
+    Optional<MavenPom> fetched = fetchPom(group, artifact, version, key, state, cacheable);
     if (cacheable) {
       pomCache.putIfAbsent(key, fetched);
     }
@@ -375,7 +381,12 @@ public class MavenCentralClient {
   }
 
   private Optional<MavenPom> fetchPom(
-      String group, String artifact, String version, String key, SearchState state) {
+      String group,
+      String artifact,
+      String version,
+      String key,
+      SearchState state,
+      boolean cacheable) {
     if (state.exhausted()) {
       return Optional.empty();
     }
@@ -386,7 +397,9 @@ public class MavenCentralClient {
         return Optional.empty();
       }
       Optional<MavenPom> pom = MavenPomParser.parsePom(xml);
-      writeDiskCache(key, xml);
+      if (cacheable && pom.isPresent()) {
+        writeDiskCache(key, xml);
+      }
       return pom;
     } catch (IOException e) {
       LOG.info("Maven Central POM unavailable for " + key, e);

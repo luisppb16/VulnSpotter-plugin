@@ -40,6 +40,9 @@ jobs:
       - name: Run unit tests
         run: ./gradlew test --no-daemon
 
+      - name: Run PMD
+        run: ./gradlew pmdMain pmdTest --no-daemon
+
       - name: Generate JaCoCo coverage report
         run: ./gradlew jacocoTestReport --no-daemon
 

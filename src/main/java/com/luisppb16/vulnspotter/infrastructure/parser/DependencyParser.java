@@ -331,13 +331,15 @@ public final class DependencyParser {
       throws IOException {
     String basePath = project.getBasePath();
     if (basePath == null) return;
-    Path reqTxtPath = Paths.get(basePath, "requirements.txt");
+    Path root = Paths.get(basePath).toAbsolutePath().normalize();
+    Path reqTxtPath = root.resolve("requirements.txt");
     if (!Files.exists(reqTxtPath)) return;
-    parseRequirementsFile(reqTxtPath, allPackages, new HashSet<>());
+    parseRequirementsFile(reqTxtPath, allPackages, new HashSet<>(), root);
   }
 
   private static void parseRequirementsFile(
-      Path reqTxtPath, List<OsvPackage> allPackages, Set<Path> visited) throws IOException {
+      Path reqTxtPath, List<OsvPackage> allPackages, Set<Path> visited, Path root)
+      throws IOException {
     if (!visited.add(reqTxtPath.toAbsolutePath().normalize())) return;
     List<String> lines = Files.readAllLines(reqTxtPath);
     for (String rawLine : lines) {
@@ -347,9 +349,11 @@ public final class DependencyParser {
       // Follow "-r other.txt" / "--requirements other.txt" includes (relative to this file).
       if (line.startsWith("-r ") || line.startsWith("--requirements ")) {
         String include = line.replaceFirst("-r |--requirements ", "").trim();
-        Path included = reqTxtPath.resolveSibling(include).normalize();
-        if (Files.exists(included)) {
-          parseRequirementsFile(included, allPackages, visited);
+        Path included = reqTxtPath.resolveSibling(include).toAbsolutePath().normalize();
+        if (included.startsWith(root)
+            && Files.isRegularFile(included)
+            && !included.equals(reqTxtPath.toAbsolutePath().normalize())) {
+          parseRequirementsFile(included, allPackages, visited, root);
         }
         continue;
       }

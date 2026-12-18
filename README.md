@@ -128,7 +128,7 @@ The codebase follows a hexagonal-style layered architecture under the base packa
   (`VulnSpotterConfigurable`).
 - **util/** — Shared helpers (`HtmlEscaper`, `Json`).
 
-**Stack:** Java 25, IntelliJ Platform Gradle Plugin 2.20.0, Gradle 9.8.2, Jackson, cvss-calculator, OpenHTMLtoPDF.
+**Stack:** Java 25, IntelliJ Platform Gradle Plugin 2.20.1, Gradle 9.9.4, Jackson, cvss-calculator, OpenHTMLtoPDF.
 
 ## 🔨 Build
 
@@ -163,7 +163,9 @@ release workflow signs and publishes the plugin to the **JetBrains Marketplace**
   the downloaded alerts are kept in memory only.
 - Local caches (IDE system directory): OSV answers and Mend alerts live in memory only; Maven Central
   metadata/POMs under `system/vulnspotter/maven-central/` unless **Settings → Tools → VulnSpotter → Disable
-  vulnerability caching** is marked, in which case every call goes to the network live and nothing is stored.
+  vulnerability caching** is marked, in which case every scan queries the network live and nothing is stored on
+  disk. Advisory details already downloaded stay in memory for the session and are revalidated against OSV's
+  `modified` stamp on each scan.
 - Re-scans run after every Gradle/Maven sync (enabled by default); the project-open scan is opt-in and **disabled by
   default**.
 - Mend matching is best-effort: the alert endpoint does not return a PURL, so Maven matches on
@@ -182,6 +184,9 @@ release workflow signs and publishes the plugin to the **JetBrains Marketplace**
 - **Optional Mend.io source**: merges a configured Mend SCA project's alerts with OSV.dev, deduplicating by
   id/alias and linking Mend-only findings to the Mend Vulnerability Database. The Mend user key is stored in the IDE
   password safe.
+- **Fixes**: disabling vulnerability caching no longer writes Maven Central POMs to disk; cancelling or timing out a
+  scan no longer publishes late results or affects automatic scans; the tool window falls back to the built-in Swing
+  details panel when JCEF is unavailable; Mend caches are isolated per configured account.
 
 ### 1.0.7
 

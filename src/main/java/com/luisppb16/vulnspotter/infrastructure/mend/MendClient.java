@@ -23,12 +23,15 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MendClient {
 
@@ -41,11 +44,20 @@ public class MendClient {
   private volatile CachedJwt cachedJwt;
 
   public MendClient() {
-    this(Executors.newFixedThreadPool(4));
+    this(Executors.newFixedThreadPool(4, daemonThreadFactory("VulnSpotter-Mend")));
   }
 
   public MendClient(ExecutorService executorService) {
     this.executorService = executorService;
+  }
+
+  private static ThreadFactory daemonThreadFactory(String prefix) {
+    AtomicInteger nextId = new AtomicInteger();
+    return runnable -> {
+      Thread thread = new Thread(runnable, prefix + "-" + nextId.incrementAndGet());
+      thread.setDaemon(true);
+      return thread;
+    };
   }
 
   private static boolean isTransient(IOException e) {
@@ -158,6 +170,13 @@ public class MendClient {
     return message == null || message.isBlank() ? cause.getClass().getSimpleName() : message;
   }
 
+  private static boolean sameCredentials(MendConfig first, MendConfig second) {
+    return first.baseUrl().equals(second.baseUrl())
+        && first.email().equals(second.email())
+        && Objects.equals(first.orgToken(), second.orgToken())
+        && first.userKey().equals(second.userKey());
+  }
+
   public boolean isEnabled() {
     return VulnSpotterSettings.getInstance().isMendEnabled();
   }
@@ -190,7 +209,14 @@ public class MendClient {
       String baseUrl = VulnSpotterSettings.normalizeMendBaseUrl(settings.getMendBaseUrl());
       String projectToken = trimToEmpty(settings.getMendProjectToken());
       boolean cacheDisabled = settings.isDisableVulnerabilityCache();
-      String cacheKey = baseUrl + "|" + projectToken;
+      String cacheKey =
+          baseUrl
+              + "|"
+              + trimToEmpty(settings.getMendEmail())
+              + "|"
+              + trimToEmpty(settings.getMendOrgToken())
+              + "|"
+              + projectToken;
 
       if (!cacheDisabled && !projectToken.isEmpty()) {
         CacheEntry<List<MendModels.Alert>> entry = alertsCache.get(cacheKey);
@@ -254,7 +280,9 @@ public class MendClient {
 
   private String currentJwt(MendConfig config) throws IOException {
     CachedJwt cached = cachedJwt;
-    if (cached != null && Instant.now().isBefore(cached.expiration())) {
+    if (cached != null
+        && Instant.now().isBefore(cached.expiration())
+        && sameCredentials(cached.config(), config)) {
       return cached.jwt();
     }
     return login(config);
@@ -286,7 +314,7 @@ public class MendClient {
     }
 
     String jwt = login.retVal().jwtToken();
-    cachedJwt = new CachedJwt(jwt, Instant.now().plusMillis(MendConstants.JWT_TTL_MILLIS));
+    cachedJwt = new CachedJwt(config, jwt, Instant.now().plusMillis(MendConstants.JWT_TTL_MILLIS));
     return jwt;
   }
 
@@ -335,7 +363,7 @@ public class MendClient {
 
   private record FetchedAlerts(List<MendModels.Alert> alerts, String warning) {}
 
-  private record CachedJwt(String jwt, Instant expiration) {}
+  private record CachedJwt(MendConfig config, String jwt, Instant expiration) {}
 
   private record CacheEntry<T>(T value, Instant expiration) {
 
